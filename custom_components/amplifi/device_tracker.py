@@ -2,7 +2,7 @@
 import re
 import logging
 
-from datetime import datetime
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.device_tracker import ScannerEntity, SourceType
 from homeassistant.core import callback
@@ -11,6 +11,33 @@ from .coordinator import AmplifiDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 ETHERNET_PORTS = 5
+
+# Traffic counters and radio stats change on every poll. Keep them as live
+# attributes but out of the recorder, so history doesn't grow every 10 seconds.
+UNRECORDED_WIFI_ATTRIBUTES = frozenset(
+    {
+        "HappinessScore",
+        "Inactive",
+        "LeaseValidity",
+        "RxBitrate",
+        "RxBytes",
+        "RxBytes_5sec",
+        "RxBytes_15sec",
+        "RxBytes_30sec",
+        "RxBytes_60sec",
+        "RxMcs",
+        "RxMhz",
+        "SignalQuality",
+        "TxBitrate",
+        "TxBytes",
+        "TxBytes_5sec",
+        "TxBytes_15sec",
+        "TxBytes_30sec",
+        "TxBytes_60sec",
+        "TxMcs",
+        "TxMhz",
+    }
+)
 
 
 def _object_id(name):
@@ -79,6 +106,8 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
 class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
     """Representing a wireless device connected to amplifi."""
+
+    _unrecorded_attributes = UNRECORDED_WIFI_ATTRIBUTES
 
     _name = None
     _description = None
@@ -165,10 +194,18 @@ class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
         return None
 
     @property
+    def device_info(self) -> DeviceInfo:
+        """Link the tracker to the tracked device by its MAC address."""
+        return DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, self.mac_address)},
+            name=self.hostname or self._description,
+        )
+
+    @property
     def extra_state_attributes(self):
         """Return extra attributes."""
         if self.coordinator.last_update_success and self._data is not None:
-            return {**self._data, "last_seen": datetime.now().isoformat()}
+            return dict(self._data)
         return {}
 
     @property
@@ -299,10 +336,20 @@ class AmplifiEthernetDeviceTracker(CoordinatorEntity, ScannerEntity):
             return self.unique_id
 
     @property
+    def device_info(self) -> DeviceInfo:
+        """Link a connected device by MAC; a bare Ethernet port has no device."""
+        if not self._is_device:
+            return DeviceInfo()
+        return DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, self.mac_address)},
+            name=self._description,
+        )
+
+    @property
     def extra_state_attributes(self):
         """Return extra attributes."""
         if self.coordinator.last_update_success and self._data is not None:
-            return {**self._data, "last_seen": datetime.now().isoformat()}
+            return dict(self._data)
         return {}
 
     @property
