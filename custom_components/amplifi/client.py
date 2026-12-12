@@ -25,8 +25,26 @@ class AmplifiClient:
         """Get the default device list from the router"""
         return await self._async_get_info()
 
+    async def _async_detect_base_url(self):
+        """Switch to HTTPS when the router redirects plain HTTP to it.
+
+        Newer AmpliFi firmware answers http:// with a 307 to https:// on the same
+        host, and its session cookie is then only sent over HTTPS.
+        """
+        resp = await self._client.get(
+            f"http://{self._host}/login.php", allow_redirects=False
+        )
+        location = resp.headers.get("Location", "")
+        if resp.status in (301, 302, 303, 307, 308) and location.startswith("https://"):
+            if not self._base_url.startswith("https://"):
+                _LOGGER.debug("Router redirects to HTTPS, switching base URL")
+            self._base_url = f"https://{self._host}"
+        else:
+            self._base_url = f"http://{self._host}"
+
     async def _async_get_login_token(self):
         """Get the login token from the form."""
+        await self._async_detect_base_url()
         _LOGGER.debug("[GET] '%s' - get login token" % (self._base_url + "/info.php"))
         resp = await self._client.get(self._base_url + "/login.php")
         if resp.status != 200:
