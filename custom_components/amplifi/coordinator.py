@@ -1,7 +1,7 @@
 """The Amplifi coordinator."""
+import asyncio
 import logging
 import aiohttp
-from async_timeout import timeout
 
 from aiohttp.client_exceptions import ClientConnectorError
 from datetime import timedelta
@@ -23,7 +23,7 @@ ETHERNET_PORTS_IDX = 4
 class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching Amplifi data from router."""
 
-    def __init__(self, hass, hostname, password):
+    def __init__(self, hass, config_entry, hostname, password):
         """Initialize."""
         self._hostname = hostname
         self._password = password
@@ -36,7 +36,7 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
         self._jar = aiohttp.CookieJar(unsafe=True)
         # Amplifi uses session cookie so we need a we client with a cookie jar
         self._client_sesssion = async_create_clientsession(
-            hass, False, True, cookie_jar=self._jar
+            hass, verify_ssl=False, cookie_jar=self._jar
         )
         self._client = AmplifiClient(
             self._client_sesssion, self._hostname, self._password
@@ -46,7 +46,13 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
         update_interval = timedelta(seconds=10)
         _LOGGER.debug("Data will be update every %s", update_interval)
 
-        super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=update_interval)
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=config_entry,
+            name=DOMAIN,
+            update_interval=update_interval,
+        )
         super().async_add_listener(self.extract_wifi_devices)
         super().async_add_listener(self.extract_ethernet_ports)
         super().async_add_listener(self.extract_ethernet_devices)
@@ -55,9 +61,9 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         """Update data via library."""
         try:
-            async with timeout(10):
+            async with asyncio.timeout(10):
                 devices = await self._client.async_get_devices()
-        except (AmplifiClientError, ClientConnectorError) as error:
+        except (AmplifiClientError, ClientConnectorError, TimeoutError) as error:
             raise UpdateFailed(error) from error
         return devices
 
@@ -122,17 +128,9 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
 
         wan_port_data = self.data[ETHERNET_PORTS_IDX][router_mac_addr]["eth-0"]
         if "rx_bitrate" in wan_port_data:
-            self._wan_speeds["download"] = (
-                wan_port_data["rx_bitrate"] == 0
-                if 0
-                else wan_port_data["rx_bitrate"] / 1024
-            )
-        if "tx_bitrate" in wan_port_data and wan_port_data["tx_bitrate"] != 0:
-            self._wan_speeds["upload"] = (
-                wan_port_data["tx_bitrate"] == 0
-                if 0
-                else wan_port_data["tx_bitrate"] / 1024
-            )
+            self._wan_speeds["download"] = wan_port_data["rx_bitrate"] / 1024
+        if "tx_bitrate" in wan_port_data:
+            self._wan_speeds["upload"] = wan_port_data["tx_bitrate"] / 1024
 
         _LOGGER.debug(f"wan_speeds={self._wan_speeds}")
 
@@ -149,9 +147,6 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
             self.find_router_mac_in_topology(self.data[0])
 
         return self._router_mac_addr
-
-    def async_stop_refresh(self):
-        super._async_stop_refresh()
 
     @property
     def wifi_devices(self):

@@ -3,16 +3,19 @@ import re
 import logging
 
 from datetime import datetime
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.components.device_tracker.config_entry import ScannerEntity
-from homeassistant.components.device_tracker import SourceType
+from homeassistant.components.device_tracker import ScannerEntity, SourceType
 from homeassistant.core import callback
-from .const import DOMAIN, COORDINATOR, COORDINATOR_LISTENER, ENTITIES, CONF_ENABLE_NEW_DEVICES
+from .const import DOMAIN, COORDINATOR, ENTITIES, CONF_ENABLE_NEW_DEVICES
 from .coordinator import AmplifiDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 ETHERNET_PORTS = 5
+
+
+def _object_id(name):
+    """Turn a name into a valid entity object id (lowercase, single underscores)."""
+    return re.sub("[^0-9a-zA-Z]+", "_", name).strip("_").lower()
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -66,15 +69,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                     ]
                 )
 
-    @callback
-    def async_unsub_discover_device_tracker():
-        """Stop discovery when config entry is removed."""
-        coordinator.async_remove_listener(async_discover_device_tracker)
-
     async_discover_device_tracker()
 
-    coordinator.async_add_listener(async_discover_device_tracker)
-    config_entry.async_on_unload(async_unsub_discover_device_tracker)
+    # async_add_listener returns the callback that removes the listener
+    config_entry.async_on_unload(
+        coordinator.async_add_listener(async_discover_device_tracker)
+    )
 
 
 class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
@@ -109,7 +109,7 @@ class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
             self._name = f"{DOMAIN}_{self.unique_id}"
             self._description = self.unique_id.upper()
 
-        self._name = re.sub("[^0-9a-zA-Z]+", "_", self._name).lower()
+        self._name = _object_id(self._name)
         # Override the entity_id so we can provide a better friendly name
         self.entity_id = f'device_tracker.{self._name}'
 
@@ -260,8 +260,9 @@ class AmplifiEthernetDeviceTracker(CoordinatorEntity, ScannerEntity):
 
         self._is_device = is_device
 
-        # Override the entity_id so we can provide a better friendly name
-        self.entity_id = f'device_tracker.{self._name}'
+        # Override the entity_id so we can provide a better friendly name.
+        # Ethernet device names can contain spaces/capitals, so sanitise them.
+        self.entity_id = f'device_tracker.{_object_id(self._name)}'
 
     @property
     def name(self):

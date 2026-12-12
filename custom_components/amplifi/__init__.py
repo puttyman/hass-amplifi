@@ -2,7 +2,7 @@
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.const import CONF_HOST, CONF_PASSWORD
 
 from .const import DOMAIN, COORDINATOR, ENTITIES
@@ -27,20 +27,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Amplify from a config entry."""
 
     coordinator = AmplifiDataUpdateCoordinator(
-        hass, entry.data[CONF_HOST], entry.data[CONF_PASSWORD]
+        hass, entry, entry.data[CONF_HOST], entry.data[CONF_PASSWORD]
     )
     await coordinator.async_config_entry_first_refresh()
 
     hass.data[DOMAIN][entry.entry_id] = {COORDINATOR: coordinator, ENTITIES: {}}
 
+    # The coordinator stops polling on unload by itself because it is created
+    # with the config entry, so no extra unload callback is needed here.
+
     # Setup the platforms for the amplifi integration
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    @callback
-    def async_stop_coordinator():
-        coordinator._async_stop_refresh(None)
-
-    entry.async_on_unload(async_stop_coordinator)
 
     return True
 
