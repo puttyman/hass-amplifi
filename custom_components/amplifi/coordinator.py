@@ -60,12 +60,23 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         """Update data via library."""
-        try:
-            async with asyncio.timeout(10):
-                devices = await self._client.async_get_devices()
-        except (AmplifiClientError, ClientConnectorError, TimeoutError) as error:
-            raise UpdateFailed(error) from error
-        return devices
+        # The router sometimes drops a single request. Retry once before
+        # failing, so one bad poll doesn't make every tracker unavailable.
+        for attempt in (1, 2):
+            try:
+                async with asyncio.timeout(10):
+                    return await self._client.async_get_devices()
+            except (AmplifiClientError, ClientConnectorError, TimeoutError) as error:
+                if attempt == 2:
+                    raise UpdateFailed(
+                        f"{type(error).__name__}: {error}"
+                    ) from error
+                _LOGGER.debug(
+                    "Fetching data failed (%s: %s), retrying once",
+                    type(error).__name__,
+                    error,
+                )
+                await asyncio.sleep(1)
 
     def extract_wifi_devices(self):
         """Extract wifi devices from raw response after a successful update."""

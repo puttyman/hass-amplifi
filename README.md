@@ -1,6 +1,6 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg?style=for-the-badge)](https://github.com/custom-components/hacs)
 
-# Hass Amplifi 2.1.5
+# Hass Amplifi 2.1.6
 
 **BREAKING CHANGE**
  - 2.0.0 now uses device_tracker instead of sensor for wifi presence
