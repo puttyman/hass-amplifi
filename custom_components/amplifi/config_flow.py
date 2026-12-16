@@ -29,7 +29,7 @@ async def validate_input(hass: core.HomeAssistant, data: dict):
     """
 
     jar = aiohttp.CookieJar(unsafe=True)
-    session = async_create_clientsession(hass, False, True, cookie_jar=jar)
+    session = async_create_clientsession(hass, verify_ssl=False, cookie_jar=jar)
     client = AmplifiClient(session, data[CONF_HOST], data[CONF_PASSWORD])
 
     result = await client.async_test_connection()
@@ -43,7 +43,6 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Amplifi."""
 
     VERSION = 1
-    CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_POLL
 
     async def async_step_user(self, user_input=None):
         """Handle the initial step."""

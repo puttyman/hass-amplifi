@@ -6,12 +6,11 @@ from homeassistant.components.sensor import (
 )
 import logging
 
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.core import callback
 from homeassistant.const import UnitOfDataRate
 
-from .const import DOMAIN, COORDINATOR, COORDINATOR_LISTENER, ENTITIES
+from .const import DOMAIN, COORDINATOR, ENTITIES
 
 _LOGGER = logging.getLogger(__name__)
 WAN_SPEED_SENSOR_TYPES = ["download", "upload"]
@@ -22,6 +21,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     """Add sensors for passed config_entry in HA."""
 
     coordinator = hass.data[DOMAIN][config_entry.entry_id][COORDINATOR]
+
+    # An AmpliFi running as an access point or bridge has no Router node and
+    # no WAN of its own (the upstream router handles the internet connection),
+    # so the WAN speed sensors don't apply and aren't created.
+    if coordinator.get_router_mac_addr() is None:
+        return
 
     """Add internet speed sensors."""
     for speed_sensor_type in WAN_SPEED_SENSOR_TYPES:
@@ -60,14 +65,16 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
     @property
     def available(self):
         """Return if sensor is available."""
-        return True
+        # Unavailable when a poll doesn't include WAN port data, rather than
+        # reporting a fake 0.
+        return self.coordinator.wan_speeds_available
 
     @property
     def name(self) -> str | None:
         return f"Amplifi WAN {self._speed_sensor_type.title()} Speed"
 
     @property
-    def state(self):
+    def native_value(self):
         """State of the sensor."""
         return round(self._value, 3)
 
@@ -77,7 +84,7 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
         return f"mdi:{self._speed_sensor_type}-network"
 
     @property
-    def unit_of_measurement(self):
+    def native_unit_of_measurement(self):
         """Return the unit of measurement."""
         return UnitOfDataRate.MEGABITS_PER_SECOND
 
