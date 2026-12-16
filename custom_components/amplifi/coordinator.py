@@ -104,7 +104,13 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
             return
         router_mac_addr = self.get_router_mac_addr()
 
-        self._ethernet_ports = self.data[ETHERNET_PORTS_IDX][router_mac_addr]
+        # Right after the router boots, its own ports can be missing from the
+        # reply. Keep the previous values until they show up.
+        ports = self.data[ETHERNET_PORTS_IDX].get(router_mac_addr)
+        if ports is None:
+            _LOGGER.debug("No port data for router %s yet", router_mac_addr)
+            return
+        self._ethernet_ports = ports
         _LOGGER.debug(f"ports={self.ethernet_ports}")
 
     def extract_ethernet_devices(self):
@@ -137,7 +143,12 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
             return
         router_mac_addr = self.get_router_mac_addr()
 
-        wan_port_data = self.data[ETHERNET_PORTS_IDX][router_mac_addr]["eth-0"]
+        wan_port_data = (
+            self.data[ETHERNET_PORTS_IDX].get(router_mac_addr) or {}
+        ).get("eth-0")
+        if wan_port_data is None:
+            _LOGGER.debug("No WAN port data for router %s yet", router_mac_addr)
+            return
         if "rx_bitrate" in wan_port_data:
             self._wan_speeds["download"] = wan_port_data["rx_bitrate"] / 1024
         if "tx_bitrate" in wan_port_data:
