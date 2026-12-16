@@ -2,17 +2,50 @@
 import re
 import logging
 
-from datetime import datetime
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.components.device_tracker.config_entry import ScannerEntity
-from homeassistant.components.device_tracker import SourceType
+from homeassistant.components.device_tracker import ScannerEntity, SourceType
 from homeassistant.core import callback
-from .const import DOMAIN, COORDINATOR, COORDINATOR_LISTENER, ENTITIES, CONF_ENABLE_NEW_DEVICES
+from .const import DOMAIN, COORDINATOR, ENTITIES, CONF_ENABLE_NEW_DEVICES
 from .coordinator import AmplifiDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 ETHERNET_PORTS = 5
+WIFI_TRACKER_ICON = "mdi:devices"
+MAC_ADDRESS = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
+
+# Traffic counters and radio stats change on every poll. Keep them as live
+# attributes but out of the recorder, so history doesn't grow every 10 seconds.
+UNRECORDED_WIFI_ATTRIBUTES = frozenset(
+    {
+        "HappinessScore",
+        "Inactive",
+        "LeaseValidity",
+        "RxBitrate",
+        "RxBytes",
+        "RxBytes_5sec",
+        "RxBytes_15sec",
+        "RxBytes_30sec",
+        "RxBytes_60sec",
+        "RxMcs",
+        "RxMhz",
+        "SignalQuality",
+        "TxBitrate",
+        "TxBytes",
+        "TxBytes_5sec",
+        "TxBytes_15sec",
+        "TxBytes_30sec",
+        "TxBytes_60sec",
+        "TxMcs",
+        "TxMhz",
+    }
+)
+
+
+def _object_id(name):
+    """Turn a name into a valid entity object id (lowercase, single underscores)."""
+    return re.sub("[^0-9a-zA-Z]+", "_", name).strip("_").lower()
 
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
@@ -66,19 +99,43 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                     ]
                 )
 
-    @callback
-    def async_unsub_discover_device_tracker():
-        """Stop discovery when config entry is removed."""
-        coordinator.async_remove_listener(async_discover_device_tracker)
+    # Wi-Fi devices that aren't connected right now are missing from the
+    # router's reply, so without this their trackers would stay unavailable
+    # after a restart until the device rejoins. Re-create the enabled ones as
+    # not connected, so they report not_home straight away.
+    registry = er.async_get(hass)
+    restored = []
+    for entry in er.async_entries_for_config_entry(registry, config_entry.entry_id):
+        mac_addr = entry.unique_id
+        if (
+            entry.domain == "device_tracker"
+            and entry.disabled_by is None
+            and entry.original_icon == WIFI_TRACKER_ICON
+            and MAC_ADDRESS.match(mac_addr)
+            and mac_addr not in coordinator.wifi_devices
+            and mac_addr not in hass.data[DOMAIN][config_entry.entry_id][ENTITIES]
+        ):
+            restored.append(
+                AmplifiWifiDeviceTracker(
+                    coordinator, mac_addr, config_entry, entry.original_name
+                )
+            )
+    if restored:
+        _LOGGER.debug("Restoring %s disconnected Wi-Fi trackers", len(restored))
+        async_add_entities(restored)
 
     async_discover_device_tracker()
 
-    coordinator.async_add_listener(async_discover_device_tracker)
-    config_entry.async_on_unload(async_unsub_discover_device_tracker)
+    # async_add_listener returns the callback that removes the listener
+    config_entry.async_on_unload(
+        coordinator.async_add_listener(async_discover_device_tracker)
+    )
 
 
 class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
     """Representing a wireless device connected to amplifi."""
+
+    _unrecorded_attributes = UNRECORDED_WIFI_ATTRIBUTES
 
     _name = None
     _description = None
@@ -87,29 +144,40 @@ class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
     unique_id = None
 
     def __init__(
-        self, coordinator: AmplifiDataUpdateCoordinator, mac_addr, config_entry
+        self,
+        coordinator: AmplifiDataUpdateCoordinator,
+        mac_addr,
+        config_entry,
+        restored_name=None,
     ):
-        """Initialize amplifi wireless device tracker."""
+        """Initialize amplifi wireless device tracker.
+
+        restored_name is set when re-creating a tracker from the entity
+        registry for a device that isn't connected right now.
+        """
         super().__init__(coordinator)
         self.unique_id = mac_addr
-        self._data = coordinator.wifi_devices[mac_addr]
         self.config_entry = config_entry
-        self._connected = True
+        self._connected = mac_addr in coordinator.wifi_devices
+        self._data = coordinator.wifi_devices.get(mac_addr) or {}
 
-        if self._data is not None and "Description" in self._data:
+        if not self._connected and restored_name:
+            self._name = f"{DOMAIN}_{restored_name}"
+            self._description = restored_name
+        elif "Description" in self._data:
             self._name = f"{DOMAIN}_{self._data['Description']}"
             self._description = self._data['Description']
-        elif self._data is not None and "HostName" in self._data:
+        elif "HostName" in self._data:
             self._name = f"{DOMAIN}_{self._data['HostName']}"
             self._description = self._data['HostName']
-        elif self._data is not None and "Address" in self._data:
+        elif "Address" in self._data:
             self._name = f"{DOMAIN}_{self._data['Address']}"
             self._description = self._data['Address']
         else:
             self._name = f"{DOMAIN}_{self.unique_id}"
             self._description = self.unique_id.upper()
 
-        self._name = re.sub("[^0-9a-zA-Z]+", "_", self._name).lower()
+        self._name = _object_id(self._name)
         # Override the entity_id so we can provide a better friendly name
         self.entity_id = f'device_tracker.{self._name}'
 
@@ -165,10 +233,18 @@ class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
         return None
 
     @property
+    def device_info(self) -> DeviceInfo:
+        """Link the tracker to the tracked device by its MAC address."""
+        return DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, self.mac_address)},
+            name=self.hostname or self._description,
+        )
+
+    @property
     def extra_state_attributes(self):
         """Return extra attributes."""
         if self.coordinator.last_update_success and self._data is not None:
-            return {**self._data, "last_seen": datetime.now().isoformat()}
+            return dict(self._data)
         return {}
 
     @property
@@ -260,8 +336,9 @@ class AmplifiEthernetDeviceTracker(CoordinatorEntity, ScannerEntity):
 
         self._is_device = is_device
 
-        # Override the entity_id so we can provide a better friendly name
-        self.entity_id = f'device_tracker.{self._name}'
+        # Override the entity_id so we can provide a better friendly name.
+        # Ethernet device names can contain spaces/capitals, so sanitise them.
+        self.entity_id = f'device_tracker.{_object_id(self._name)}'
 
     @property
     def name(self):
@@ -298,10 +375,20 @@ class AmplifiEthernetDeviceTracker(CoordinatorEntity, ScannerEntity):
             return self.unique_id
 
     @property
+    def device_info(self) -> DeviceInfo:
+        """Link a connected device by MAC; a bare Ethernet port has no device."""
+        if not self._is_device:
+            return DeviceInfo()
+        return DeviceInfo(
+            connections={(CONNECTION_NETWORK_MAC, self.mac_address)},
+            name=self._description,
+        )
+
+    @property
     def extra_state_attributes(self):
         """Return extra attributes."""
         if self.coordinator.last_update_success and self._data is not None:
-            return {**self._data, "last_seen": datetime.now().isoformat()}
+            return dict(self._data)
         return {}
 
     @property

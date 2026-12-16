@@ -6,12 +6,11 @@ from homeassistant.components.sensor import (
 )
 import logging
 
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.core import callback
 from homeassistant.const import UnitOfDataRate
 
-from .const import DOMAIN, COORDINATOR, COORDINATOR_LISTENER, ENTITIES
+from .const import DOMAIN, COORDINATOR, ENTITIES
 
 _LOGGER = logging.getLogger(__name__)
 WAN_SPEED_SENSOR_TYPES = ["download", "upload"]
@@ -67,7 +66,7 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
         return f"Amplifi WAN {self._speed_sensor_type.title()} Speed"
 
     @property
-    def state(self):
+    def native_value(self):
         """State of the sensor."""
         return round(self._value, 3)
 
@@ -77,7 +76,7 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
         return f"mdi:{self._speed_sensor_type}-network"
 
     @property
-    def unit_of_measurement(self):
+    def native_unit_of_measurement(self):
         """Return the unit of measurement."""
         return UnitOfDataRate.MEGABITS_PER_SECOND
 
