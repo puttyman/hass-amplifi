@@ -2,6 +2,7 @@
 import re
 import logging
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.device_tracker import ScannerEntity, SourceType
@@ -11,6 +12,8 @@ from .coordinator import AmplifiDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 ETHERNET_PORTS = 5
+WIFI_TRACKER_ICON = "mdi:devices"
+MAC_ADDRESS = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 # Traffic counters and radio stats change on every poll. Keep them as live
 # attributes but out of the recorder, so history doesn't grow every 10 seconds.
@@ -96,6 +99,31 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
                     ]
                 )
 
+    # Wi-Fi devices that aren't connected right now are missing from the
+    # router's reply, so without this their trackers would stay unavailable
+    # after a restart until the device rejoins. Re-create the enabled ones as
+    # not connected, so they report not_home straight away.
+    registry = er.async_get(hass)
+    restored = []
+    for entry in er.async_entries_for_config_entry(registry, config_entry.entry_id):
+        mac_addr = entry.unique_id
+        if (
+            entry.domain == "device_tracker"
+            and entry.disabled_by is None
+            and entry.original_icon == WIFI_TRACKER_ICON
+            and MAC_ADDRESS.match(mac_addr)
+            and mac_addr not in coordinator.wifi_devices
+            and mac_addr not in hass.data[DOMAIN][config_entry.entry_id][ENTITIES]
+        ):
+            restored.append(
+                AmplifiWifiDeviceTracker(
+                    coordinator, mac_addr, config_entry, entry.original_name
+                )
+            )
+    if restored:
+        _LOGGER.debug("Restoring %s disconnected Wi-Fi trackers", len(restored))
+        async_add_entities(restored)
+
     async_discover_device_tracker()
 
     # async_add_listener returns the callback that removes the listener
@@ -116,22 +144,33 @@ class AmplifiWifiDeviceTracker(CoordinatorEntity, ScannerEntity):
     unique_id = None
 
     def __init__(
-        self, coordinator: AmplifiDataUpdateCoordinator, mac_addr, config_entry
+        self,
+        coordinator: AmplifiDataUpdateCoordinator,
+        mac_addr,
+        config_entry,
+        restored_name=None,
     ):
-        """Initialize amplifi wireless device tracker."""
+        """Initialize amplifi wireless device tracker.
+
+        restored_name is set when re-creating a tracker from the entity
+        registry for a device that isn't connected right now.
+        """
         super().__init__(coordinator)
         self.unique_id = mac_addr
-        self._data = coordinator.wifi_devices[mac_addr]
         self.config_entry = config_entry
-        self._connected = True
+        self._connected = mac_addr in coordinator.wifi_devices
+        self._data = coordinator.wifi_devices.get(mac_addr) or {}
 
-        if self._data is not None and "Description" in self._data:
+        if not self._connected and restored_name:
+            self._name = f"{DOMAIN}_{restored_name}"
+            self._description = restored_name
+        elif "Description" in self._data:
             self._name = f"{DOMAIN}_{self._data['Description']}"
             self._description = self._data['Description']
-        elif self._data is not None and "HostName" in self._data:
+        elif "HostName" in self._data:
             self._name = f"{DOMAIN}_{self._data['HostName']}"
             self._description = self._data['HostName']
-        elif self._data is not None and "Address" in self._data:
+        elif "Address" in self._data:
             self._name = f"{DOMAIN}_{self._data['Address']}"
             self._description = self._data['Address']
         else:
