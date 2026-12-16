@@ -174,7 +174,7 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
                     "No node with role 'Router' in the AmpliFi topology (is it "
                     "running as an access point or bridge?). Wi-Fi device "
                     "trackers still work; Ethernet port trackers and WAN speed "
-                    "sensors are unavailable"
+                    "sensors are not created"
                 )
 
         return self._router_mac_addr

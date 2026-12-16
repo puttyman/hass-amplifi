@@ -22,6 +22,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     coordinator = hass.data[DOMAIN][config_entry.entry_id][COORDINATOR]
 
+    # An AmpliFi running as an access point or bridge has no Router node and
+    # no WAN of its own (the upstream router handles the internet connection),
+    # so the WAN speed sensors don't apply and aren't created.
+    if coordinator.get_router_mac_addr() is None:
+        return
+
     """Add internet speed sensors."""
     for speed_sensor_type in WAN_SPEED_SENSOR_TYPES:
         wan_sensor_unique_id = f"{DOMAIN}_wan_{speed_sensor_type}_speed"
@@ -59,8 +65,8 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
     @property
     def available(self):
         """Return if sensor is available."""
-        # Unavailable when the router doesn't report WAN port data (for
-        # example in access point / bridge mode), rather than a fake 0.
+        # Unavailable when a poll doesn't include WAN port data, rather than
+        # reporting a fake 0.
         return self.coordinator.wan_speeds_available
 
     @property
