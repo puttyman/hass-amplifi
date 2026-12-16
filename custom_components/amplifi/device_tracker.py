@@ -69,6 +69,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
         is_device = False
         for port in range(0, 5):
+            # Only ports the router reports. In access point / bridge mode
+            # there is no port data, and creating the tracker would fail.
+            if f"eth-{port}" not in coordinator.ethernet_ports:
+                continue
             port_unique_id = f"{DOMAIN}_eth_port_{port}"
             if port_unique_id not in hass.data[DOMAIN][config_entry.entry_id][ENTITIES]:
                 async_add_entities(

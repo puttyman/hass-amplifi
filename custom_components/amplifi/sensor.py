@@ -59,7 +59,9 @@ class AmplifiWanSpeedSensor(CoordinatorEntity, SensorEntity):
     @property
     def available(self):
         """Return if sensor is available."""
-        return True
+        # Unavailable when the router doesn't report WAN port data (for
+        # example in access point / bridge mode), rather than a fake 0.
+        return self.coordinator.wan_speeds_available
 
     @property
     def name(self) -> str | None:

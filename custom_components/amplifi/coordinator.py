@@ -32,6 +32,8 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
         self._ethernet_devices = {}
         self._wan_speeds = {"download": 0, "upload": 0}
         self._router_mac_addr = None
+        self._wan_speeds_available = False
+        self._logged_no_router = False
         # Create jar for storing session cookies
         self._jar = aiohttp.CookieJar(unsafe=True)
         # Amplifi uses session cookie so we need a we client with a cookie jar
@@ -104,7 +106,11 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
             return
         router_mac_addr = self.get_router_mac_addr()
 
-        self._ethernet_ports = self.data[ETHERNET_PORTS_IDX][router_mac_addr]
+        # In access point / bridge mode there may be no "Router" node in the
+        # topology, and no port data at all. Report no ports instead of failing.
+        self._ethernet_ports = (self.data[ETHERNET_PORTS_IDX] or {}).get(
+            router_mac_addr, {}
+        )
         _LOGGER.debug(f"ports={self.ethernet_ports}")
 
     def extract_ethernet_devices(self):
@@ -137,7 +143,12 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
             return
         router_mac_addr = self.get_router_mac_addr()
 
-        wan_port_data = self.data[ETHERNET_PORTS_IDX][router_mac_addr]["eth-0"]
+        wan_port_data = (
+            (self.data[ETHERNET_PORTS_IDX] or {}).get(router_mac_addr, {}).get("eth-0")
+        )
+        self._wan_speeds_available = wan_port_data is not None
+        if wan_port_data is None:
+            return
         if "rx_bitrate" in wan_port_data:
             self._wan_speeds["download"] = wan_port_data["rx_bitrate"] / 1024
         if "tx_bitrate" in wan_port_data:
@@ -156,6 +167,15 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
     def get_router_mac_addr(self):
         if self._router_mac_addr is None:
             self.find_router_mac_in_topology(self.data[0])
+
+            if self._router_mac_addr is None and not self._logged_no_router:
+                self._logged_no_router = True
+                _LOGGER.info(
+                    "No node with role 'Router' in the AmpliFi topology (is it "
+                    "running as an access point or bridge?). Wi-Fi device "
+                    "trackers still work; Ethernet port trackers and WAN speed "
+                    "sensors are unavailable"
+                )
 
         return self._router_mac_addr
 
@@ -178,3 +198,8 @@ class AmplifiDataUpdateCoordinator(DataUpdateCoordinator):
     def wan_speeds(self):
         """Return the wan speeds."""
         return self._wan_speeds
+
+    @property
+    def wan_speeds_available(self):
+        """Return whether the router reported WAN port data on the last poll."""
+        return self._wan_speeds_available
